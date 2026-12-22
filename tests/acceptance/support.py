@@ -280,7 +280,7 @@ class StubServer:
                 else:
                     response = handler(request)
                 payload = response.body
-                if isinstance(payload, (dict, list)):
+                if isinstance(payload, (dict, list, bool, int, float)) or payload is None:
                     payload = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 elif isinstance(payload, str):
                     payload = payload.encode("utf-8")
