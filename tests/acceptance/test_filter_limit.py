@@ -200,6 +200,19 @@ def test_angebote_zahlung_rechnung_limit_ueber_zwei_seiten(tmp_path):
     assert all(item["zahlung_rechnung"] is True for item in data["angebote"])
 
 
+def test_angebote_zahlung_paypal_limit_ueber_zwei_seiten(tmp_path):
+    server = offers_server([1005], [1209, 1002, 1003, 1004, 1006])
+    with server:
+        result = run_tool(
+            ["angebote", "74072", "--zahlung", "paypal", "--limit", "2", "--json"],
+            server.base_url,
+            tmp_path,
+        )
+    data = parse_json(result)
+    assert len(data["angebote"]) == 2
+    assert all(item["zahlung_paypal"] is True for item in data["angebote"])
+
+
 def test_angebote_filter_sort_limit_reihenfolge(tmp_path):
     server = offers_server([1006, 1005], [1209, 1002, 1003, 1004])
     with server:
