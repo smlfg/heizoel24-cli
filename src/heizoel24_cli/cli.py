@@ -710,6 +710,67 @@ def _cmd_verlauf(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
     return data, lines
 
 
+def _entry_names(entries: Any, *, prefer_name: bool = False) -> list[str]:
+    if not isinstance(entries, list):
+        return []
+    names: list[str] = []
+    for entry in entries:
+        if isinstance(entry, str):
+            name = entry.strip()
+        elif isinstance(entry, dict):
+            order = ("Name", "DisplayName", "Title", "ShortName")
+            if not prefer_name:
+                order = ("DisplayName", "Name", "Title", "ShortName")
+            name = ""
+            for key in order:
+                value = entry.get(key)
+                if isinstance(value, str) and value.strip():
+                    name = value.strip()
+                    break
+        else:
+            name = ""
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
+def _group_names(groups: Any, keys: tuple[str, ...], names: tuple[str, ...]) -> list[str]:
+    if not isinstance(groups, list):
+        return []
+    for group in groups:
+        if not isinstance(group, dict):
+            continue
+        key = str(group.get("Key") or "").strip()
+        name = str(group.get("Name") or "").strip()
+        if any(key.casefold() == item.casefold() for item in keys) or any(
+            name.casefold() == item.casefold() for item in names
+        ):
+            return _entry_names(group.get("Parameters"), prefer_name=True)
+    return []
+
+
+def _cmd_sorten(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
+    land = parse_land(args.land)
+    client = ApiClient()
+    data = client.get_init(COUNTRIES[land]["id"])
+    sorten = _entry_names(data.get("Products"))
+    zahlungsarten = _group_names(data.get("Groups"), ("Payment",), ("Zahlungsart",))
+    lieferfristen = _group_names(
+        data.get("Groups"), ("TermOfDelivery",), ("Lieferfrist",)
+    )
+    result = {
+        "land": land,
+        "sorten": sorten,
+        "zahlungsarten": zahlungsarten,
+        "lieferfristen": lieferfristen,
+    }
+    lines = [f"Heizölsorten für {country_name(land)}:"]
+    lines.extend(f"- {name}" for name in sorten)
+    lines.append(f"Zahlungsarten: {', '.join(zahlungsarten) if zahlungsarten else '–'}")
+    lines.append(f"Lieferfristen: {', '.join(lieferfristen) if lieferfristen else '–'}")
+    return result, lines
+
+
 def _add_json_option(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--json",
@@ -726,6 +787,8 @@ def _dispatch(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
         return _cmd_haendler(args)
     if args.befehl == "verlauf":
         return _cmd_verlauf(args)
+    if args.befehl == "sorten":
+        return _cmd_sorten(args)
     raise UsageError("Unbekannter Befehl", _NEXT_STEP_HELP)
 
 
@@ -817,6 +880,15 @@ def _build_parser() -> argparse.ArgumentParser:
     verlauf.add_argument("--limit", default=None, metavar="N",
                          help="Maximale Anzahl Tageszeilen")
     _add_json_option(verlauf)
+
+    sorten = subparsers.add_parser(
+        "sorten",
+        help="Verfügbare Heizölsorten und Optionen anzeigen",
+        description="Heizölsorten, Zahlungsarten und Lieferfristen eines Landes anzeigen.",
+    )
+    sorten.add_argument("--land", default="de", metavar="NAME",
+                        help="Land (de, at, ch; Default de)")
+    _add_json_option(sorten)
     return parser
 
 
