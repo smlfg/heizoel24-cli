@@ -1,34 +1,33 @@
-# cli-mcp-template
-Project template for CLIs and MCP servers with the shared test suite
+# heizoel24-cli
 
-> **Hinweis:** Die Fabrik, die aus dieser Vorlage Werkzeuge baut (Workflow, UX-Gate, Pipeline), liegt jetzt in [smlfg/software-factory](https://github.com/smlfg/software-factory). Die Vorlage selbst bleibt vorerst hier.
+Live-Heizölpreise und Händlerangebote von HeizOel24 (www.heizoel24.de) im Terminal – für Deutschland, Österreich und die Schweiz. Read-only, ohne Login und ohne Bestellungen.
 
-## Schritt 0: UX-Spec zuerst
+## Schnellstart
 
-Der komplette Ablauf steht in [agent-learnings/WORKFLOW.md](https://github.com/smlfg/agent-learnings/blob/main/WORKFLOW.md).
+```bash
+pipx install git+https://github.com/smlfg/heizoel24-cli
+heizoel24 angebote 74072
+heizoel24 angebote Heilbronn --menge 3000 --sorte standard --zahlung rechnung --min-bewertung 95
+heizoel24 verlauf --tage 30 --limit 5
+```
 
-1. Vor jeder Codezeile `docs/UX.md` ausfüllen (Vorlage liegt hier): die 3 wichtigsten Nutzer-Aufgaben als abtippbare Terminal-Sitzungen (pipx-Installation, `<tool> login`, Suche per Name, schreibende Aktion bis zur letzten Seite mit `[j/N]`), dazu alle live erkundeten Formularschritte und Fixtures unter `tests/fixtures/ux/`.
-2. Spec prüfen: `python3 tests/harness/ux_spec.py docs/UX.md`
-3. Gate nach dem Bau (beide müssen grün sein, sonst ist der Build nicht fertig):
-   - `python3 tests/harness/ux_check.py .` (UX-Lint UX01–UX08)
-   - `python3 tests/harness/ux_session.py .` (spielt die Sitzungen im Pseudo-Terminal gegen einen Fake-Server durch und prüft, dass ALLE Formularschritte gesendet werden)
+Orte und Postleitzahlen werden positional übergeben, ebenso Händlernummern oder Namen. Alle Befehle sind read-only: `angebote`, `haendler`, `verlauf`, `sorten` und `watch` lesen nur und lösen nie eine Bestellung aus.
 
-`tests/harness/` wird unverändert aus agent-learnings übernommen.
+Die Basis-URL lässt sich für Tests oder einen lokalen Fake-Server über `HEIZOEL24_BASE_URL` überschreiben (Default `https://www.heizoel24.de`).
 
-## Pflichtregel: Bedienbarkeit für Menschen
+## Befehle
 
-Jede CLI muss für Menschen bedienbar sein: `login`-Kommando statt nur Env, Namen statt IDs, interaktive Bestätigung im TTY, `--confirm` nur für Agenten, README-Schnellstart.
+- `heizoel24 angebote <ort_oder_plz>` – regionale Händlerangebote für 500–32.000 Liter, mit Filtern nach Sorte, Zahlung, Lieferfrist, Tankwagen, Schlauch, Bewertung, Preis und RAL
+- `heizoel24 haendler <id_oder_name>` – Händlerprofil mit Adresse, Bewertung, Sorten und Zahlungsarten
+- `heizoel24 verlauf` – 90-Tage-Preisentwicklung und Nachfrageindex
+- `heizoel24 sorten` – Sorten, Zahlungsarten und Lieferfristen je Land
+- `heizoel24 watch <ort_oder_plz>` – Preisänderungen und Zielpreis-Alarm
 
-- `login` fragt im Terminal interaktiv (Passwort per getpass) und speichert im Schlüsselbund oder in einer Config-Datei mit 0600; dazu `logout` und `whoami`/`status` ohne Passwort-Ausgabe. Env-Variablen überschreiben die Config (für Agenten).
-- Namen/Freitext positional (`tool book volleyball`, `tool search fahrrad`); mehrere Treffer → nummerierte Auswahl im TTY, ohne TTY Liste + Exit Usage.
-- Schreibende Aktionen: im TTY „… verbindlich? [j/N]“; `--confirm`/`--yes` nur für Agenten; ohne TTY und ohne Flag kein Request.
-- Terminal-Ausgabe lesbar; JSON mit `--json` oder wenn stdout kein Terminal ist.
-- Fehler nennen den nächsten Schritt, keine Tracebacks bei EOF/Strg+C/fehlender optionaler Abhängigkeit.
-- README beginnt mit „Schnellstart“: `pipx install git+https://github.com/smlfg/<repo>`, Login, ein typischer Befehl.
+## Tests
 
-### Pflicht-QA-Prüfpunkt „Bedienbarkeit für Menschen“
+```bash
+python3 tests/harness/ux_spec.py docs/UX.md
+python3 tests/harness/ux_check.py . --spec-only
+```
 
-1. Frisch per `pipx install git+…` installieren, Befehl direkt im PATH aufrufen.
-2. Haupt-Use-Case nur mit `--help` im Pseudo-Terminal (`script -qc "…" /dev/null`) durchspielen: `login` interaktiv, Suche per Name, Bestätigungsfrage mit „N“ → nichts gesendet.
-3. Ohne Login: Fehlermeldung nennt `tool login`.
-4. FAIL, wenn eine Kernaktion nur über Env-Variablen, interne IDs oder `--confirm` erreichbar ist.
+Das Projekt steht unter der MIT-Lizenz (Copyright smlfg).
