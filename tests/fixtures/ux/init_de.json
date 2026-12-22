@@ -1,0 +1,236 @@
+{
+  "CountryId": 1,
+  "Products": [
+    {
+      "Id": 1,
+      "DisplayName": "Standard",
+      "Title": "Standard",
+      "Subtitle": "bewährt und gut nach DIN 51603-1",
+      "Unit": 100,
+      "UnitName": "Liter",
+      "UnitShortName": "l"
+    },
+    {
+      "Id": 2,
+      "DisplayName": "Super",
+      "Title": null,
+      "Subtitle": null,
+      "Unit": 100,
+      "UnitName": "Liter",
+      "UnitShortName": "l"
+    },
+    {
+      "Id": 16,
+      "DisplayName": "Ecotherm",
+      "Title": "Premium Ecotherm",
+      "Subtitle": null,
+      "Unit": 100,
+      "UnitName": "Liter",
+      "UnitShortName": "l"
+    },
+    {
+      "Id": 19,
+      "DisplayName": "OMV Vitatherm",
+      "Title": "OMV Vitatherm",
+      "Subtitle": "schwefelfreies Premiumprodukt",
+      "Unit": 100,
+      "UnitName": "Liter",
+      "UnitShortName": "l"
+    },
+    {
+      "Id": 4,
+      "DisplayName": "Bio 10",
+      "Title": "Bio 10",
+      "Subtitle": "10 % biogener Anteil aus Fettsäuremethylester (FAME)",
+      "Unit": 100,
+      "UnitName": "Liter",
+      "UnitShortName": "l"
+    }
+  ],
+  "Groups": [
+    {
+      "Key": "TermOfDelivery",
+      "Id": 1,
+      "Name": "Lieferfrist",
+      "ShortName": "Lieferfrist",
+      "Parameters": [
+        {
+          "Id": 5,
+          "Name": "maximal",
+          "ShortName": null,
+          "DisplayName": "max. Lieferfrist"
+        },
+        {
+          "Id": 15,
+          "Name": "kurz (3 - 10 Werktage)",
+          "ShortName": "3-10 Werktage",
+          "DisplayName": null
+        },
+        {
+          "Id": 1,
+          "Name": "Express 48 Std. (Mo-Fr)",
+          "ShortName": "Express 48 Std.",
+          "DisplayName": null
+        },
+        {
+          "Id": 31,
+          "Name": "Express 24 Std. (Mo-Fr)",
+          "ShortName": "Express 24 Std.",
+          "DisplayName": null
+        },
+        {
+          "Id": 485,
+          "Name": "Wunschtermin",
+          "ShortName": "Wunschtermin",
+          "DisplayName": null
+        }
+      ]
+    },
+    {
+      "Key": "DeliveryTime",
+      "Id": 5,
+      "Name": "Termin",
+      "ShortName": "Termin",
+      "Parameters": [
+        {
+          "Id": 24,
+          "Name": "ganztägig möglich (7-18 Uhr)",
+          "ShortName": null,
+          "DisplayName": null
+        },
+        {
+          "Id": 26,
+          "Name": "früh (7-9 Uhr)",
+          "ShortName": null,
+          "DisplayName": null
+        },
+        {
+          "Id": 27,
+          "Name": "vormittags (7-12 Uhr)",
+          "ShortName": null,
+          "DisplayName": null
+        },
+        {
+          "Id": 28,
+          "Name": "nachmittags (12-16 Uhr)",
+          "ShortName": null,
+          "DisplayName": null
+        },
+        {
+          "Id": 29,
+          "Name": "spät (16-18 Uhr)",
+          "ShortName": null,
+          "DisplayName": null
+        }
+      ]
+    },
+    {
+      "Key": "Payment",
+      "Id": 2,
+      "Name": "Zahlungsart",
+      "ShortName": "Zahlungsart",
+      "Parameters": [
+        {
+          "Id": -2,
+          "Name": "alle",
+          "ShortName": "alle",
+          "DisplayName": "alle"
+        },
+        {
+          "Id": 6,
+          "Name": "bar bei Lieferung",
+          "ShortName": "Barzahlung",
+          "DisplayName": null
+        },
+        {
+          "Id": 4,
+          "Name": "EC-Karte bei Lieferung",
+          "ShortName": "EC-Karte",
+          "DisplayName": null
+        },
+        {
+          "Id": 30,
+          "Name": "auf Rechnung",
+          "ShortName": "Rechnung",
+          "DisplayName": null
+        },
+        {
+          "Id": 476,
+          "Name": "PayPal",
+          "ShortName": "PayPal",
+          "DisplayName": null
+        },
+        {
+          "Id": 23,
+          "Name": "monatlich",
+          "ShortName": "Monatlich",
+          "DisplayName": null
+        },
+        {
+          "Id": 3,
+          "Name": "SEPA-Lastschrift",
+          "ShortName": "Lastschrift",
+          "DisplayName": null
+        },
+        {
+          "Id": 10,
+          "Name": "Vorkasse",
+          "ShortName": "Vorkasse",
+          "DisplayName": null
+        }
+      ]
+    },
+    {
+      "Key": "TruckSize",
+      "Id": 4,
+      "Name": "Tankwagen",
+      "ShortName": "Tankwagen",
+      "Parameters": [
+        {
+          "Id": 11,
+          "Name": "mit Hänger",
+          "ShortName": "groß",
+          "DisplayName": "TKW mit Hänger"
+        },
+        {
+          "Id": 13,
+          "Name": "ohne Hänger",
+          "ShortName": "mittel",
+          "DisplayName": "TKW ohne Hänger"
+        },
+        {
+          "Id": 12,
+          "Name": "max. 10 t",
+          "ShortName": "klein",
+          "DisplayName": "TKW max. 10 t"
+        }
+      ]
+    },
+    {
+      "Key": "TubeLength",
+      "Id": 3,
+      "Name": "Schlauch",
+      "ShortName": "Schlauch",
+      "Parameters": [
+        {
+          "Id": 9,
+          "Name": "bis 40m",
+          "ShortName": "40m",
+          "DisplayName": null
+        },
+        {
+          "Id": 7,
+          "Name": "bis 60m",
+          "ShortName": "60m",
+          "DisplayName": null
+        },
+        {
+          "Id": 8,
+          "Name": "bis 80m",
+          "ShortName": "80m",
+          "DisplayName": null
+        }
+      ]
+    }
+  ]
+}

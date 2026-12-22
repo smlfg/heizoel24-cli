@@ -1,0 +1,90 @@
+{
+  "Name": "Muster Energie GmbH",
+  "StreetName": "Beispielstraße 6",
+  "ZipCode": "74072",
+  "City": "Beispielstadt",
+  "HasParent": true,
+  "IsTopTen": false,
+  "IsRAL": false,
+  "HasActiveSinceText": true,
+  "ActiveSinceText": "mehr als 7 Jahre",
+  "ActiveSince": "Februar 2019",
+  "Products": [
+    {
+      "Id": 1,
+      "DisplayName": "Standard",
+      "Title": null,
+      "Subtitle": null
+    },
+    {
+      "Id": 2,
+      "DisplayName": "Super",
+      "Title": null,
+      "Subtitle": null
+    }
+  ],
+  "Payments": [
+    {
+      "Id": 6,
+      "Name": "bar bei Lieferung",
+      "ShortName": "Barzahlung"
+    },
+    {
+      "Id": 4,
+      "Name": "EC-Karte bei Lieferung",
+      "ShortName": "EC-Karte"
+    },
+    {
+      "Id": 30,
+      "Name": "auf Rechnung",
+      "ShortName": "Rechnung"
+    },
+    {
+      "Id": 476,
+      "Name": "PayPal",
+      "ShortName": "PayPal"
+    },
+    {
+      "Id": 23,
+      "Name": "monatlich",
+      "ShortName": "Monatlich"
+    },
+    {
+      "Id": 10,
+      "Name": "Vorkasse",
+      "ShortName": "Vorkasse"
+    }
+  ],
+  "Ratings": {
+    "HasRating": true,
+    "BranchRatingCount": 64,
+    "BranchRatingPercentage": 99,
+    "TotalRating": 99,
+    "TotalCount": 160,
+    "HasParent": true,
+    "IsNewDealer": false,
+    "HasEnoughRatings": true,
+    "BranchHasEnoughRatings": true,
+    "Items": [
+      {
+        "TimeStamp": "21.12.2026",
+        "Rating": 1,
+        "RatingText": "Sehr zufrieden.",
+        "Amount": 2000.0,
+        "AmountUnit": "Liter",
+        "ZipCode": "74072",
+        "City": "Beispielstadt"
+      },
+      {
+        "TimeStamp": "09.12.2026",
+        "Rating": 1,
+        "RatingText": "Alles bestens.",
+        "Amount": 800.0,
+        "AmountUnit": "Liter",
+        "ZipCode": "74072",
+        "City": "Beispielstadt"
+      }
+    ]
+  },
+  "ProfileLink": "/heizoelhaendler/beispiel/74072/1209/1558-muster-energie"
+}
