@@ -5,7 +5,7 @@
 - Version: `heizoel24 0.1.0`
 - Commit: `7e034b5` (docs(ux): UX-Gate-Bericht)
 - Prüfer: unabhängige QA, keine Codeänderungen am Tool oder an `tests/harness/`
-- Kurzfassung: 45/47 Prüfungen OK, 2 offene FAILs (`--zahlung monatlich` in DE/AT, `verlauf --seit/--bis` bei älteren Zeiträumen)
+- Kurzfassung: 47/47 Prüfungen OK, 0 offene FAILs (zuvor 2 FAILs, beide nach Fix live nachgeprüft)
 
 ## Prüftabelle
 
@@ -28,7 +28,7 @@
 | Sorten je Land | DE standard/super/ecotherm/vitatherm/bio10; AT schwefelfrei/super/vitatherm/bio10/schwechat; CH oeko/oeko-super (`23_filter_optionen.log`) | Alle erlaubten Werte Exit 0, Daten oder echte 0 Treffer | OK | alle 12 Aufrufe Exit 0; z. B. AT schwefelfrei 2, CH oeko 1, DE ecotherm 0 |
 | Ungültige Sorte | `angebote 74072 --sorte quatsch --json` | Exit 2 mit erlaubten Werten | OK | Exit 2; `Erlaubt: standard, super, ecotherm, vitatherm, bio10` |
 | Abladestellen | `angebote 74072 --abladestellen 2`, `3`, `10`; `--abladestellen 11` | Gültige Werte Exit 0; 11 Exit 2 | OK | 2/3/10 Exit 0; 11 Exit 2 `Bereich 1–10` |
-| Zahlung: alle erlaubten Werte live | `angebote 74072 --zahlung P`; AT 1010; CH 8001 für bar, ec, rechnung, paypal, sepa, vorkasse, monatlich (`24_zahlung_matrix_clean.log`) | Jeder dokumentierte Filterwert liefert Exit 0 mit Angeboten oder echten 0 Treffern | FAIL | DE und AT mit `--zahlung monatlich`: Exit 3 `Quelle antwortete mit HTTP 400`; CH monatlich Exit 0 mit 0 Treffern |
+| Zahlung: alle erlaubten Werte live | `angebote 74072 --zahlung P`; AT 1010; CH 8001 für bar, ec, rechnung, paypal, sepa, vorkasse, monatlich (`24_zahlung_matrix_clean.log`) | Jeder dokumentierte Filterwert liefert Exit 0 mit Angeboten oder echten 0 Treffern; nicht verfügbare Quelleingaben werden sauber mit Exit 2 statt Quellfehler 3 gemeldet | OK (nach Fix acb9599) | Nachprüfung live: DE `angebote 74072 --zahlung monatlich` und AT `angebote 1010 --land at --zahlung monatlich` Exit 2 mit Meldung „nicht angeboten (HTTP 400)“ und nächstem Schritt (andere Zahlungsart/`sorten`); CH monatlich unverändert Exit 0 mit 0 Treffern; übrige Werte Exit 0 |
 | Zahlung rechnung/paypal Clientfilter | `angebote 74072 --zahlung rechnung --json`; `--zahlung paypal --json` (`19_filter_semantik.log`) | JEDER Treffer erfüllt HasInvoicePayment bzw. HasPayPalPayment | OK | rechnung 9 Treffer alle `zahlung_rechnung` true; paypal 9 Treffer alle `zahlung_paypal` true |
 | Lieferfristen alle Länder | maximal, kurz, express48, express24 für DE 74072, AT 1010, CH 8001 (`25_optionen_laender_clean.log`) | Exit 0 und passende Land/PLZ-Ausgabe | OK | alle 12 Aufrufe Exit 0; z. B. DE kurz 1, AT kurz 2, CH maximal 1 |
 | Schlauchlängen alle Länder | `--schlauch 40`, `60`, `80` für DE/AT/CH; `--schlauch 50` | Gültige Exit 0; 50 Exit 2 | OK | 40/60/80 alle Exit 0; 50 Exit 2 `Erlaubt: 40, 60, 80` |
@@ -46,7 +46,7 @@
 | Händlername mehrdeutig | `haendler Energie --plz 74072 --json` | Exit 2 mit Kandidaten und Hinweis auf ID | OK | Exit 2; Kandidaten KLUG 1209, Fritz WAHR 50, Wingenfeld 2589 |
 | Händler unbekannt/fehlende PLZ | `haendler 999999`; `haendler NichtExistierend --plz 74072`; pty `haendler KLUG` (`17`, `18`) | 404/500 Exit 1, fehlende PLZ Exit 2, nächster Schritt | OK | 999999 Exit 1; NichtExistierend Exit 1; ohne --plz Exit 2; kein Traceback |
 | Verlauf Länder/Tage/Statistik | `verlauf --land de/at/ch --tage 7/30/90 --limit 5/100 --json` | Korrekte Zeiträume, Sortierung neueste zuerst, Statistik über alle Gefilterten | OK | 7/30/90 Tage ergeben 7/30/90 Werte; Statistik gegen alle 30 Preise nachgerechnet; AT/CH Exit 0 |
-| Verlauf `--seit`/`--bis` für ältere Zeiträume | `HEIZOEL24_HEUTE=2026-12-22 heizoel24 verlauf --seit 2026-10-01 --bis 2026-10-15 --json`; pty `26_verlauf_alter_zeitraum.log`; README `verlauf --seit 2026-11-01 --bis 2026-12-22 --limit 5` | Beide Datumsgrenzen wirken ohne versteckte 30-Tage-Kappung; mindestens 15 Werte für 01.–15.10. | FAIL | Ohne `--tage 92`: anzahl 0, zeitraum von 2026-11-23 bis 2026-10-15, Text `0 Tage: 2026-11-23 bis 2026-10-15`; mit `--tage 92` dieselbe Abfrage 15 Werte; README-Beispiel beginnt erst 2026-11-23 statt 2026-11-01 |
+| Verlauf `--seit`/`--bis` für ältere Zeiträume | `HEIZOEL24_HEUTE=2026-12-22 heizoel24 verlauf --seit 2026-10-01 --bis 2026-10-15 --json`; pty `26_verlauf_alter_zeitraum.log`; README `verlauf --seit 2026-11-01 --bis 2026-12-22 --limit 5` | Beide Datumsgrenzen wirken ohne versteckte 30-Tage-Kappung; mindestens 15 Werte für 01.–15.10. | OK (nach Fix 78ba2fd) | Nachprüfung live: `zeitraum` 2026-10-01 bis 2026-10-15 (15 Tage), `gesamt` 15, `anzahl` 15, Exit 0; README-Zeitraum beginnt 2026-11-01 statt 2026-11-23 |
 | Verlauf Datumsvalidierung und HEUTE | `verlauf --tage 0`; `--tage 93`; `--seit 2026-13-01`; `--seit 2026-12-10 --bis 2026-12-01`; `HEIZOEL24_HEUTE=2026-99-99`; `HEIZOEL24_HEUTE=2026-12-01 --tage 1` | Ungültig Exit 2; deterministisches Datum wirkt | OK | alle ungültigen Fälle Exit 2; HEUTE=2026-12-01 mit tage 1 liefert genau 2026-12-01 |
 | Verlauf leere Liste | `verlauf --seit 2020-01-01 --bis 2020-01-05` pty (`16_verlauf_leer.log`) | Exit 0, keine Werte, kein Traceback | OK | Exit 0; Text `Keine Werte im Zeitraum.` (Zeitraumskopf siehe FAIL zu Datumsgrenzen) |
 | Sorten je Land inkl. Optionen | `sorten --land de`, `at`, `ch --json`; pty `sorten`; `sorten --land xx` | Live-Optionen je Land; ungültiges Land Exit 2 | OK | DE 5 Sorten/8 Zahlungsarten; AT 5/6; CH 2/5; xx Exit 2 |
@@ -63,11 +63,17 @@
 ## Zählung
 
 - Geprüft: 47
-- OK: 45
-- FAIL: 2
-- Offene FAILs: 2
+- OK: 47
+- FAIL: 0
+- Offene FAILs: 0
+
+## Nachprüfung (S6)
+
+- Fix 1 `acb9599`: `--zahlung monatlich` meldet in DE/AT bei HTTP 400 der Quelle sauber Exit 2 „nicht angeboten“ mit nächstem Schritt; live erneut geprüft mit `heizoel24 angebote 74072 --zahlung monatlich --json` und `heizoel24 angebote 1010 --land at --zahlung monatlich --json`.
+- Fix 2 `78ba2fd`: explizite `--seit`/`--bis`-Grenzen ohne `--tage` werden nicht mehr vom 30-Tage-Default gekappt; live erneut geprüft mit `HEIZOEL24_HEUTE=2026-12-22 heizoel24 verlauf --seit 2026-10-01 --bis 2026-10-15 --json` (15 Werte, Zeitraum 2026-10-01 bis 2026-10-15).
+- Tests: `scratch/venv/bin/pytest -q` → 117 passed.
+- UX-Gate nach Fix: `python3 tests/harness/ux_check.py .` Exit 0 (PASS), `python3 tests/harness/ux_session.py .` Exit 0 (PASS).
 
 ## Offene FAILs
 
-1. `--zahlung monatlich` ist in `INTERFACE.md` und `heizoel24 angebote --help` als gültiger Filterwert genannt, liefert aber in Deutschland und Österreich für jede geprüfte PLZ/Menge HTTP 400 der Quelle (Exit 3, `Quelle antwortete mit HTTP 400`, kein Angebot). Beleg: `angebote 74072 --zahlung monatlich` und `angebote 1010 --land at --zahlung monatlich`, `scratch/qa/24_zahlung_matrix_clean.log`, `scratch/qa/27_zahlung_monatlich_fail.log`. Erwartet: Filter liefert Angebote oder wird als für das Land nicht verfügbar sauber behandelt (nicht als Quellfehler).
-2. `verlauf --seit`/`--bis` wirken bei Zeiträumen, die vor den letzten 30 Tagen liegen, nicht wie dokumentiert, weil der Default `--tage 30` immer die untere Grenze überschreibt. `HEIZOEL24_HEUTE=2026-12-22 heizoel24 verlauf --seit 2026-10-01 --bis 2026-10-15` liefert 0 Werte und den widersprüchlichen Kopf `0 Tage: 2026-11-23 bis 2026-10-15`, obwohl dieselbe Abfrage mit `--tage 92` 15 Werte liefert. Auch das README-Beispiel `--seit 2026-11-01 --bis 2026-12-22` beginnt still erst am 2026-11-23. Beleg: `scratch/qa/26_verlauf_alter_zeitraum.log`. Erwartet: explizite Datumsgrenzen gelten ohne versteckte Default-Kappung, oder ungültige/leere Fenster werden klar gemeldet.
+Keine.
