@@ -397,7 +397,23 @@ def _cmd_angebote(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
             f"PLZ {plz} in {country_name(land)} nicht gefunden.",
             "Bitte eine andere PLZ oder einen bekannten Ort angeben, z. B. heizoel24 angebote 74072",
         )
-    items = client.get_offers(_offer_payload(land, plz, config))
+    try:
+        items = client.get_offers(_offer_payload(land, plz, config))
+    except SourceError as exc:
+        if exc.details.get("status") == 400:
+            if config["zahlung"] == "monatlich":
+                raise UsageError(
+                    f"Zahlungsart monatlich wird für {country_name(land)} von der Quelle "
+                    "bei der Angebotsberechnung nicht angeboten (HTTP 400).",
+                    f"Bitte eine andere Zahlungsart wählen, z. B. --zahlung bar, oder "
+                    f"`heizoel24 sorten --land {land}` prüfen",
+                ) from exc
+            raise UsageError(
+                "Die Quelle hat die gewählte Filterkombination abgelehnt (HTTP 400).",
+                "Bitte Filterkombination prüfen, z. B. --zahlung rechnung nicht mit "
+                "--lieferung express48 kombinieren, oder `heizoel24 sorten` prüfen",
+            ) from exc
+        raise
     items = _dedupe_offers(items)
     filtered = [item for item in items if _offer_matches(item, config)]
     ordered = _sort_offers(filtered, config["sort"])

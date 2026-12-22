@@ -46,7 +46,7 @@ Positional: 5-stellige PLZ für `de`, 4-stellige PLZ für `at`/`ch`, oder bekann
 | `--menge N` / `--liter N` | Ganzzahl 500–32000, Default 3000 | Liefermenge in Litern |
 | `--sorte NAME` | Default `standard`; `de`: standard, super, ecotherm, vitatherm, bio10; `at`: schwefelfrei, super, vitatherm, bio10, schwechat; `ch`: oeko, oeko-super | Heizölsorte (API-Produkt-ID wird intern gewählt) |
 | `--abladestellen N` | Ganzzahl 1–10, Default 1 | Anzahl Abladestellen |
-| `--zahlung NAME` | bar (Default), ec, rechnung, paypal, sepa, vorkasse, monatlich | Zahlungsart; `rechnung`/`paypal` werden zusätzlich clientseitig über `HasInvoicePayment`/`HasPayPalPayment` erzwungen |
+| `--zahlung NAME` | bar (Default), ec, rechnung, paypal, sepa, vorkasse, monatlich | Zahlungsart; `rechnung`/`paypal` werden zusätzlich clientseitig über `HasInvoicePayment`/`HasPayPalPayment` erzwungen. Lehnt die Quelle `monatlich` bei der Berechnung ab (HTTP 400), endet der Aufruf sauber mit Exit 2 und Hinweis auf andere Zahlungsarten |
 | `--lieferung NAME` | maximal (Default), kurz, express48, express24 | Lieferfrist |
 | `--schlauch N` | 40 (Default), 60, 80 | Schlauchlänge in Metern |
 | `--tankwagen NAME` | haenger (Default), ohne-haenger, klein | Tankwagengröße |

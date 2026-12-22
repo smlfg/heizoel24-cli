@@ -71,6 +71,31 @@ def test_haendler_unbekannte_id_nicht_gefunden(tmp_path, case, status, content_t
     assert "/api/haendler/profil/basic/999999" in requested
 
 
+def test_angebote_monatlich_quelle_400_ist_klarer_hinweis(tmp_path):
+    server = StubServer()
+    server.add_json("POST", "/api/location/check-zipcode", True)
+    server.add_json(
+        "POST",
+        "/api/kalkulation/berechnen",
+        {"error": "Bad Request"},
+        status=400,
+    )
+    with server:
+        result = run_tool(
+            ["angebote", "74072", "--zahlung", "monatlich", "--json"],
+            server.base_url,
+            tmp_path,
+            tty=True,
+        )
+    assert result.returncode == 2, result.output
+    assert "monatlich" in result.output.lower()
+    assert "nicht angeboten" in result.output.lower()
+    assert "naechster_schritt" in result.output.lower() or "nächster schritt" in result.output.lower()
+    assert "Traceback (most recent call last)" not in result.output
+    import re
+    assert not re.search(r'"anzahl"\s*:\s*0', result.output)
+
+
 def test_haendler_unbekannter_name_mit_plz_nicht_gefunden(tmp_path):
     server = StubServer()
     server.add_json("POST", "/api/location/check-zipcode", True)

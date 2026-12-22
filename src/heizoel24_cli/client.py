@@ -172,6 +172,7 @@ class ApiClient:
                 raise SourceError(
                     f"Quelle antwortete mit HTTP {status}",
                     "Später erneut versuchen oder Eingaben prüfen",
+                    details={"status": status},
                 )
             data = self._parse_json_body(response, kind="Angebote/Verlauf")
             page = extractor(data)
