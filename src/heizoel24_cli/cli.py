@@ -19,6 +19,7 @@ from .data import (
     TRUCKS,
     TUBES,
     country_name,
+    normalize_name,
     parse_land,
     product_id,
     product_name,
@@ -366,6 +367,24 @@ def _offers_text(
     return lines
 
 
+def _default_offer_config(land: str) -> dict[str, Any]:
+    return {
+        "menge": 3000,
+        "sorte": COUNTRIES[land]["default_product"],
+        "abladestellen": 1,
+        "zahlung": "bar",
+        "lieferung": "maximal",
+        "schlauch": 40,
+        "tankwagen": "haenger",
+        "klimaneutral": False,
+        "min_bewertung": None,
+        "max_preis": None,
+        "ral": False,
+        "sort": "preis",
+        "limit": None,
+    }
+
+
 def _cmd_angebote(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
     plz, land = resolve_location(args.ort, args.land)
     config = _offer_config(args, land)
@@ -384,6 +403,165 @@ def _cmd_angebote(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
     return _offers_json(plz, land, config, shown, total), _offers_text(plz, land, config, shown, total)
 
 
+def _dealer_name_list(profile: dict[str, Any], key: str, fallback_key: str) -> list[str]:
+    entries = profile.get(key)
+    if not isinstance(entries, list):
+        return []
+    names: list[str] = []
+    for entry in entries:
+        if isinstance(entry, str):
+            name = entry.strip()
+        elif isinstance(entry, dict):
+            name = entry.get("DisplayName") or entry.get("Name") or entry.get("Title") or ""
+            name = str(name).strip()
+        else:
+            name = ""
+        if name:
+            names.append(name)
+    return names
+
+
+def _dealer_fields(profile: dict[str, Any], dealer_id: int) -> dict[str, Any]:
+    ratings = profile.get("Ratings")
+    if not isinstance(ratings, dict):
+        ratings = {}
+    rating = ratings.get("TotalRating")
+    if rating is None:
+        rating = ratings.get("BranchRatingPercentage")
+    count = ratings.get("TotalCount")
+    if count is None:
+        count = ratings.get("BranchRatingCount")
+    return {
+        "id": dealer_id,
+        "name": profile.get("Name"),
+        "strasse": profile.get("StreetName"),
+        "plz": profile.get("ZipCode"),
+        "ort": profile.get("City"),
+        "aktiv_seit": profile.get("ActiveSince"),
+        "aktiv_seit_text": profile.get("ActiveSinceText"),
+        "bewertung": rating,
+        "bewertungen": count,
+        "ral": bool(profile.get("IsRAL")),
+        "topten": bool(profile.get("IsTopTen")),
+        "sorten": _dealer_name_list(profile, "Products", "DisplayName"),
+        "zahlungsarten": _dealer_name_list(profile, "Payments", "Name"),
+        "profil_link": profile.get("ProfileLink"),
+    }
+
+
+def _dealer_text(fields: dict[str, Any]) -> list[str]:
+    lines = [f"Händler: {fields['name'] or '–'}"]
+    street = fields.get("strasse") or ""
+    locality = " ".join(
+        part for part in (fields.get("plz") or "", fields.get("ort") or "") if part
+    )
+    address = ", ".join(part for part in (street, locality) if part)
+    if address:
+        lines.append(f"Adresse: {address}")
+    since = fields.get("aktiv_seit")
+    since_text = fields.get("aktiv_seit_text")
+    if since:
+        text = str(since)
+        if since_text:
+            text += f" ({since_text})"
+        lines.append(f"Aktiv seit: {text}")
+    rating = fields.get("bewertung")
+    count = fields.get("bewertungen")
+    if rating is not None or count is not None:
+        lines.append(
+            f"Bewertung: {_rating_text(rating)} % ({format_rating_count(count)} Bewertungen)"
+        )
+    lines.append(
+        f"RAL-Gütezeichen: {'ja' if fields['ral'] else 'nein'}, "
+        f"TopTen: {'ja' if fields['topten'] else 'nein'}"
+    )
+    sorten = fields.get("sorten") or []
+    lines.append(f"Sorten: {', '.join(sorten) if sorten else '–'}")
+    zahlungsarten = fields.get("zahlungsarten") or []
+    lines.append(f"Zahlungsarten: {', '.join(zahlungsarten) if zahlungsarten else '–'}")
+    if fields.get("profil_link"):
+        lines.append(f"Profil: {fields['profil_link']}")
+    return lines
+
+
+def _dealer_candidates(items: list[dict[str, Any]]) -> list[tuple[int, str]]:
+    seen: set[int] = set()
+    candidates: list[tuple[int, str]] = []
+    for item in items:
+        dealer_id = item.get("Id")
+        name = item.get("Name")
+        if not isinstance(dealer_id, int) or isinstance(dealer_id, bool):
+            continue
+        if not isinstance(name, str) or not name.strip():
+            continue
+        if dealer_id in seen:
+            continue
+        seen.add(dealer_id)
+        candidates.append((dealer_id, name.strip()))
+    return candidates
+
+
+def _dealer_matches(items: list[dict[str, Any]], query: str) -> list[tuple[int, str]]:
+    key = normalize_name(query)
+    candidates = _dealer_candidates(items)
+    if not key:
+        return []
+    exact = [entry for entry in candidates if normalize_name(entry[1]) == key]
+    if exact:
+        return exact
+    prefix = [entry for entry in candidates if normalize_name(entry[1]).startswith(key)]
+    if prefix:
+        return prefix
+    return [entry for entry in candidates if key in normalize_name(entry[1])]
+
+
+def _cmd_haendler(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
+    kennung = (args.kennung or "").strip()
+    if not kennung:
+        raise UsageError(
+            "Händlernummer oder Händlername fehlt",
+            "Bitte eine Händlernummer wie heizoel24 haendler 1209 oder einen Namen mit --plz angeben",
+        )
+    land = parse_land(args.land, default="de")
+    client = ApiClient()
+    if kennung.isascii() and kennung.isdigit():
+        dealer_id = int(kennung)
+        profile = client.get_dealer_profile(dealer_id)
+        fields = _dealer_fields(profile, dealer_id)
+        return fields, _dealer_text(fields)
+    if args.plz is None:
+        raise UsageError(
+            f"Für die Händlersuche nach Namen {kennung!r} wird --plz benötigt",
+            "Bitte --plz <PLZ> angeben, z. B. heizoel24 haendler \"Muster Energie\" --plz 74072, "
+            "oder eine Händlernummer wie heizoel24 haendler 1209",
+        )
+    plz, resolved_land = resolve_location(args.plz, land)
+    if not client.check_zipcode(plz, COUNTRIES[resolved_land]["id"]):
+        raise NotFoundError(
+            f"PLZ {plz} in {country_name(resolved_land)} nicht gefunden.",
+            "Bitte eine andere PLZ angeben, z. B. heizoel24 haendler \"Muster Energie\" --plz 74072",
+        )
+    items = client.get_offers(
+        _offer_payload(resolved_land, plz, _default_offer_config(resolved_land))
+    )
+    matches = _dealer_matches(items, kennung)
+    if not matches:
+        raise NotFoundError(
+            f"Händler {kennung!r} in den Angeboten für {plz} nicht gefunden.",
+            "Händlernamen prüfen oder die Händlernummer angeben, z. B. heizoel24 haendler 1209",
+        )
+    if len(matches) > 1:
+        listed = ", ".join(f"{name} (ID {dealer_id})" for dealer_id, name in matches)
+        raise UsageError(
+            f"Händler {kennung!r} ist mehrdeutig: {listed}",
+            "Bitte eine Händlernummer angeben, z. B. heizoel24 haendler <ID>",
+        )
+    dealer_id, _ = matches[0]
+    profile = client.get_dealer_profile(dealer_id)
+    fields = _dealer_fields(profile, dealer_id)
+    return fields, _dealer_text(fields)
+
+
 def _add_json_option(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--json",
@@ -396,6 +574,8 @@ def _add_json_option(parser: argparse.ArgumentParser) -> None:
 def _dispatch(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
     if args.befehl == "angebote":
         return _cmd_angebote(args)
+    if args.befehl == "haendler":
+        return _cmd_haendler(args)
     raise UsageError("Unbekannter Befehl", _NEXT_STEP_HELP)
 
 
@@ -417,7 +597,7 @@ def _build_parser() -> argparse.ArgumentParser:
         version=f"%(prog)s {__version__}",
         help="Version anzeigen und beenden",
     )
-    subparsers = parser.add_subparsers(dest="befehl", metavar="{angebote}", required=True)
+    subparsers = parser.add_subparsers(dest="befehl", required=True)
 
     angebote = subparsers.add_parser(
         "angebote",
@@ -454,6 +634,22 @@ def _build_parser() -> argparse.ArgumentParser:
     angebote.add_argument("--limit", default=None, metavar="N",
                           help="Maximale Anzahl ausgegebener Angebote")
     _add_json_option(angebote)
+
+    haendler = subparsers.add_parser(
+        "haendler",
+        help="Händlerprofil nach Nummer oder Name anzeigen",
+        description="Händlerprofil mit Adresse, Bewertung, Sorten und Zahlungsarten anzeigen.",
+    )
+    haendler.add_argument(
+        "kennung",
+        metavar="id_oder_name",
+        help="Händlernummer (Ziffern) oder Händlername (dann --plz nötig)",
+    )
+    haendler.add_argument("--plz", default=None, metavar="PLZ",
+                          help="PLZ für die Händlersuche nach Namen")
+    haendler.add_argument("--land", default=None, metavar="NAME",
+                          help="Land (de, at, ch; Default de)")
+    _add_json_option(haendler)
     return parser
 
 
