@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import sys
+from datetime import date, timedelta
 from typing import Any
 
 from . import __version__
@@ -27,7 +29,7 @@ from .data import (
     resolve_product,
 )
 from .errors import NotFoundError, SourceError, ToolError, UsageError
-from .formatting import format_number_de, format_rating_count
+from .formatting import format_number_de, format_rating_count, format_signed_de
 
 _NEXT_STEP_HELP = "Mit `heizoel24 --help` die erlaubten Befehle und Optionen anzeigen"
 _INT_RE = re.compile(r"^[+-]?\d+$")
@@ -562,6 +564,152 @@ def _cmd_haendler(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
     return fields, _dealer_text(fields)
 
 
+def _parse_iso_date(raw: object, source: str) -> date:
+    text = str(raw).strip()
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        raise UsageError(
+            f"{source} muss ein Datum im Format JJJJ-MM-TT sein: {raw!r}",
+            f"Bitte {source} als Datum im Format JJJJ-MM-TT angeben, z. B. 2026-12-22",
+        )
+    try:
+        return date.fromisoformat(text)
+    except ValueError as exc:
+        raise UsageError(
+            f"{source} ist kein gültiges Datum: {raw!r}",
+            f"Bitte {source} als gültiges Datum im Format JJJJ-MM-TT angeben, z. B. 2026-12-22",
+        ) from exc
+
+
+def _resolve_heute() -> date:
+    raw = os.environ.get("HEIZOEL24_HEUTE")
+    if raw is None or not raw.strip():
+        return date.today()
+    return _parse_iso_date(raw, "HEIZOEL24_HEUTE")
+
+
+def _history_entries(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
+    for item in items:
+        raw_date = item.get("DateTime")
+        if not isinstance(raw_date, str):
+            continue
+        text = raw_date.strip()[:10]
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+            continue
+        try:
+            day = date.fromisoformat(text)
+        except ValueError:
+            continue
+        price = _maybe_number(item.get("Price"))
+        if price is None:
+            continue
+        demand = _maybe_number(item.get("Demand"))
+        entries.append(
+            {
+                "date": day,
+                "datum": day.isoformat(),
+                "preis": price,
+                "nachfrage": demand,
+            }
+        )
+    return entries
+
+
+def _cmd_verlauf(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
+    land = parse_land(args.land)
+    tage = _parse_int(args.tage, "--tage", minimum=1, maximum=92)
+    seit = _parse_iso_date(args.seit, "--seit") if args.seit is not None else None
+    bis = _parse_iso_date(args.bis, "--bis") if args.bis is not None else None
+    if seit is not None and bis is not None and seit > bis:
+        raise UsageError(
+            f"--seit ({seit.isoformat()}) liegt nach --bis ({bis.isoformat()})",
+            "Bitte --seit und --bis so wählen, dass --seit nicht nach --bis liegt",
+        )
+    limit = _parse_int(args.limit, "--limit", minimum=1) if args.limit is not None else None
+    today = _resolve_heute()
+    lower = today - timedelta(days=tage - 1)
+    if seit is not None and seit > lower:
+        lower = seit
+    upper = today
+    if bis is not None and bis < upper:
+        upper = bis
+    window_days = max(0, (upper - lower).days + 1)
+
+    client = ApiClient()
+    raw_items = client.get_history(COUNTRIES[land]["id"])
+    entries = _history_entries(raw_items)
+    filtered = [entry for entry in entries if lower <= entry["date"] <= upper]
+    ordered = sorted(filtered, key=lambda entry: entry["date"])
+    if ordered:
+        prices = [entry["preis"] for entry in ordered]
+        oldest = ordered[0]["preis"]
+        newest = ordered[-1]["preis"]
+        aktuell: float | None = newest
+        minimum: float | None = min(prices)
+        maximum: float | None = max(prices)
+        durchschnitt: float | None = sum(prices) / len(prices)
+        change = newest - oldest
+        percent = (change / oldest * 100.0) if oldest else None
+        veraenderung: dict[str, float | None] = {
+            "eur": round(change, 2),
+            "prozent": round(percent, 4) if percent is not None else None,
+        }
+    else:
+        aktuell = minimum = maximum = durchschnitt = None
+        veraenderung = {"eur": None, "prozent": None}
+
+    newest_first = sorted(filtered, key=lambda entry: entry["date"], reverse=True)
+    shown = newest_first if limit is None else newest_first[:limit]
+    data = {
+        "land": land,
+        "zeitraum": {
+            "von": lower.isoformat(),
+            "bis": upper.isoformat(),
+            "tage": window_days,
+        },
+        "aktuell": aktuell,
+        "minimum": minimum,
+        "maximum": maximum,
+        "durchschnitt": durchschnitt,
+        "veraenderung": veraenderung,
+        "werte": [
+            {
+                "datum": entry["datum"],
+                "preis": entry["preis"],
+                "nachfrage": entry["nachfrage"],
+            }
+            for entry in shown
+        ],
+        "anzahl": len(shown),
+        "gesamt": len(filtered),
+    }
+    lines = [f"Preisverlauf {country_name(land)} ({window_days} Tage: "
+             f"{lower.isoformat()} bis {upper.isoformat()})"]
+    if not ordered:
+        lines.append("Keine Werte im Zeitraum.")
+        return data, lines
+    per100 = _per100(land)
+    lines.extend(
+        [
+            f"Aktuell: {format_number_de(aktuell)} {per100}",
+            f"Minimum: {format_number_de(minimum)} {per100}",
+            f"Maximum: {format_number_de(maximum)} {per100}",
+            f"Durchschnitt: {format_number_de(durchschnitt)} {per100}",
+        ]
+    )
+    change_text = format_signed_de(veraenderung["eur"] or 0.0)
+    percent_value = veraenderung["prozent"]
+    percent_text = format_signed_de(percent_value) if percent_value is not None else "–"
+    lines.append(f"Veränderung: {change_text} {per100} ({percent_text} %)")
+    for entry in shown:
+        demand = format_number_de(entry["nachfrage"])
+        lines.append(
+            f"{entry['datum']}: {format_number_de(entry['preis'])} {per100}, "
+            f"Nachfrage {demand}"
+        )
+    return data, lines
+
+
 def _add_json_option(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--json",
@@ -576,6 +724,8 @@ def _dispatch(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
         return _cmd_angebote(args)
     if args.befehl == "haendler":
         return _cmd_haendler(args)
+    if args.befehl == "verlauf":
+        return _cmd_verlauf(args)
     raise UsageError("Unbekannter Befehl", _NEXT_STEP_HELP)
 
 
@@ -650,6 +800,23 @@ def _build_parser() -> argparse.ArgumentParser:
     haendler.add_argument("--land", default=None, metavar="NAME",
                           help="Land (de, at, ch; Default de)")
     _add_json_option(haendler)
+
+    verlauf = subparsers.add_parser(
+        "verlauf",
+        help="Preisverlauf und Nachfrageindex anzeigen",
+        description="90-Tage-Preisentwicklung und Nachfrageindex mit Statistik anzeigen.",
+    )
+    verlauf.add_argument("--land", default="de", metavar="NAME",
+                         help="Land (de, at, ch; Default de)")
+    verlauf.add_argument("--tage", default=30, metavar="N",
+                         help="Tage bis heute (1–92, Default 30)")
+    verlauf.add_argument("--seit", default=None, metavar="JJJJ-MM-TT",
+                         help="Untere Datumsgrenze einschließlich")
+    verlauf.add_argument("--bis", default=None, metavar="JJJJ-MM-TT",
+                         help="Obere Datumsgrenze einschließlich")
+    verlauf.add_argument("--limit", default=None, metavar="N",
+                         help="Maximale Anzahl Tageszeilen")
+    _add_json_option(verlauf)
     return parser
 
 
