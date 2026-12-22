@@ -101,6 +101,65 @@ def test_verlauf_filter_bis_limit_laedt_folgeseite_nach(tmp_path):
     assert all("2026-11-23" <= day <= "2026-11-30" for day in values)
 
 
+def test_verlauf_explizite_seit_bis_ohne_tage_nicht_gekappt(tmp_path):
+    with history_server() as server:
+        result = run_tool(
+            [
+                "verlauf",
+                "--seit",
+                "2026-10-01",
+                "--bis",
+                "2026-10-15",
+                "--json",
+            ],
+            server.base_url,
+            tmp_path,
+        )
+    data = parse_json(result)
+    assert data["zeitraum"] == {"von": "2026-10-01", "bis": "2026-10-15", "tage": 15}
+    assert data["gesamt"] == 15
+    assert data["anzahl"] == 15
+    values = dates(data)
+    assert min(values) == "2026-10-01"
+    assert max(values) == "2026-10-15"
+
+
+def test_verlauf_readme_zeitraum_ohne_tage_ab_seit(tmp_path):
+    with history_server() as server:
+        result = run_tool(
+            [
+                "verlauf",
+                "--seit",
+                "2026-11-01",
+                "--bis",
+                "2026-12-22",
+                "--limit",
+                "5",
+                "--json",
+            ],
+            server.base_url,
+            tmp_path,
+        )
+    data = parse_json(result)
+    assert data["zeitraum"]["von"] == "2026-11-01"
+    assert data["anzahl"] == 5
+    values = dates(data)
+    assert values[0] == "2026-12-22"
+    assert all(day >= "2026-11-01" for day in values)
+
+
+def test_verlauf_tage_und_seit_nutzt_spaetere_grenze(tmp_path):
+    with history_server() as server:
+        result = run_tool(
+            ["verlauf", "--tage", "30", "--seit", "2026-10-01", "--json"],
+            server.base_url,
+            tmp_path,
+        )
+    data = parse_json(result)
+    assert data["zeitraum"] == {"von": "2026-11-23", "bis": "2026-12-22", "tage": 30}
+    assert data["gesamt"] == 30
+
+
 def test_verlauf_ohne_filter_limit_groesser_erste_seite_eindeutig(tmp_path):
     with history_server() as server:
         result = run_tool(

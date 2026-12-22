@@ -103,7 +103,7 @@ JSON: `{"id":1209,"name":"...","strasse":"...","plz":"74072","ort":"...","aktiv_
 | Option | Werte / Default | Wirkung |
 |---|---|---|
 | `--land NAME` | de (Default), at, ch | Länderreihe (`CountryId` 1/2/3) |
-| `--tage N` | Ganzzahl 1–92, Default 30 | Clientseitiger Datumsfilter ab `HEUTE - (N-1)` bis heute |
+| `--tage N` | Ganzzahl 1–92, Default 30 (nur ohne `--seit`) | Clientseitiger Datumsfilter ab `HEUTE - (N-1)` bis heute; explizites `--seit` ohne `--tage` gilt ungekappt |
 | `--seit JJJJ-MM-TT` | ISO-Datum | Untere Grenze einschließlich (mit `--tage` wird die spätere Grenze verwendet) |
 | `--bis JJJJ-MM-TT` | ISO-Datum | Obere Grenze einschließlich |
 | `--limit N` | Ganzzahl >= 1, Default alle | Maximale Zahl der Tageszeilen in der Tabelle |

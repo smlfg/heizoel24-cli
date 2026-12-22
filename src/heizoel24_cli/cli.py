@@ -634,7 +634,6 @@ def _history_entries(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _cmd_verlauf(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
     land = parse_land(args.land)
-    tage = _parse_int(args.tage, "--tage", minimum=1, maximum=92)
     seit = _parse_iso_date(args.seit, "--seit") if args.seit is not None else None
     bis = _parse_iso_date(args.bis, "--bis") if args.bis is not None else None
     if seit is not None and bis is not None and seit > bis:
@@ -642,15 +641,28 @@ def _cmd_verlauf(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
             f"--seit ({seit.isoformat()}) liegt nach --bis ({bis.isoformat()})",
             "Bitte --seit und --bis so wählen, dass --seit nicht nach --bis liegt",
         )
+    tage = (
+        _parse_int(args.tage, "--tage", minimum=1, maximum=92)
+        if args.tage is not None
+        else None
+    )
     limit = _parse_int(args.limit, "--limit", minimum=1) if args.limit is not None else None
     today = _resolve_heute()
-    lower = today - timedelta(days=tage - 1)
-    if seit is not None and seit > lower:
-        lower = seit
+    if tage is not None:
+        lower = today - timedelta(days=tage - 1)
+        if seit is not None and seit > lower:
+            lower = seit
+    else:
+        lower = seit if seit is not None else today - timedelta(days=29)
     upper = today
     if bis is not None and bis < upper:
         upper = bis
-    window_days = max(0, (upper - lower).days + 1)
+    if lower > upper:
+        raise UsageError(
+            f"Der Zeitraum ist leer: Start {lower.isoformat()} liegt nach Ende {upper.isoformat()}",
+            "Bitte --seit/--tage und --bis so wählen, dass der Zeitraum mindestens einen Tag umfasst",
+        )
+    window_days = (upper - lower).days + 1
 
     client = ApiClient()
     raw_items = client.get_history(COUNTRIES[land]["id"])
@@ -1102,8 +1114,8 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     verlauf.add_argument("--land", default="de", metavar="NAME",
                          help="Land (de, at, ch; Default de)")
-    verlauf.add_argument("--tage", default=30, metavar="N",
-                         help="Tage bis heute (1–92, Default 30)")
+    verlauf.add_argument("--tage", default=None, metavar="N",
+                         help="Tage bis heute (1–92, Default 30 ohne --seit/--bis)")
     verlauf.add_argument("--seit", default=None, metavar="JJJJ-MM-TT",
                          help="Untere Datumsgrenze einschließlich")
     verlauf.add_argument("--bis", default=None, metavar="JJJJ-MM-TT",
