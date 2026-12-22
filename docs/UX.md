@@ -1,92 +1,112 @@
-# UX-Spec: kurstool
+# UX-Spec: heizoel24
 
-Diese Datei ist die Vorlage für `docs/UX.md` in jedem neuen Repo. Sie wird vor der ersten Codezeile ausgefüllt. Alle Befehle sind so abtippbar, wie ein Mensch sie im Terminal eingibt. Beispielwerte (Tool `kurstool`, Kursnummern, Mails auf `.invalid`) werden durch die echten Werte des Projekts ersetzt.
+`heizoel24` zeigt Live-Heizölpreise und Händlerangebote von HeizOel24 (www.heizoel24.de) im Terminal. Das Tool ist vollständig read-only: Es gibt keinen Login, keine Bestellungen und keine schreibenden API-Aufrufe. Deshalb enthält die Spec nur lesende Sitzungen (kein `ux-formsteps`); UX09 wird als read-only (SKIP) behandelt.
 
-Ablauf beim Ausfüllen:
-
-1. Website live öffnen und die drei wichtigsten Aufgaben eines Menschen heraussuchen.
-2. Jede Aufgabe als Sitzung mitschreiben: Befehl, Eingabe, erwartete Ausgabe.
-3. Lesende Routen und alle Formularschritte der schreibenden Aktion ergänzen.
-4. Fixtures unter `tests/fixtures/ux/` ablegen.
-5. `python tests/harness/ux_check.py --spec-only` laufen lassen; erst bei grünem UX01 weiterbauen.
+Alle Befehle sind so abtippbar, wie ein Mensch sie im Terminal eingibt. Ortsnamen und PLZ werden positional übergeben, Filter als lesbare Namen statt interner IDs. Der Basis-URL-Default `https://www.heizoel24.de` ist über `HEIZOEL24_BASE_URL` überschreibbar (für Fake-Server/Tests). Für deterministische Datumsfilter setzt die Testumgebung `HEIZOEL24_HEUTE=2026-12-22`.
 
 ## Meta
 
-Das Meta-Objekt benennt den Befehlsnamen im PATH, den Installationsbefehl und alle Umgebungsvariablen. `base_url_env` ist Pflicht, sobald es Routen oder Formsteps gibt. `credential_env` führt dazu, dass das Tool einen `login`-Befehl haben muss.
-
 ```ux-meta
-{"tool": "kurstool",
- "install": "pipx install git+https://github.com/smlfg/kurstool-cli",
- "base_url_env": "KURSTOOL_BASE_URL",
- "env": {"KURSTOOL_STATUSGRUPPE": "studierende"},
- "credential_env": ["KURSTOOL_LOGIN_USER", "KURSTOOL_LOGIN_PASSWORD"]}
+{"tool": "heizoel24",
+ "install": "pipx install git+https://github.com/smlfg/heizoel24-cli",
+ "base_url_env": "HEIZOEL24_BASE_URL",
+ "env": {"HEIZOEL24_HEUTE": "2026-12-22"},
+ "credential_env": []}
 ```
 
 ## Sitzungen
 
-Jede Sitzung ist eine Nutzer-Aufgabe. Es müssen mindestens drei sein, darunter Login, Suche per Name und eine schreibende Aktion. `$` ist ein Befehl, `>` eine Eingabe, `<` eine erwartete Ausgabe und `!` der erwartete Exit-Code. Der Installationsbefehl wird von der Harness durch eine lokale Installation in ein frisches venv ersetzt.
+### Installation und erste Preisabfrage
 
-### Installation und Login
-
-Der Login fragt im Terminal interaktiv nach Benutzer und Passwort. Das Passwort wird nicht angezeigt und nicht gespeichert; die Sitzung landet im Schlüsselbund oder in einer Datei mit Rechten 0600. Die Zugangsdaten stammen aus einem Testkonto, nie aus echten Daten.
+Nach der Installation per `pipx` fragt der Mensch direkt mit einer PLZ die günstigsten Händlerangebote ab. Die Ausgabe nennt Ort, Menge, Sorte und je Angebot Händler, Preis pro 100 Liter, Gesamtpreis, Bewertung und Lieferzeit.
 
 ```ux-session
-$ pipx install git+https://github.com/smlfg/kurstool-cli
-< kurstool
-$ kurstool login
-< Benutzer:
-> max.mustermann@example.invalid
-< Passwort:
-> geheim
-< Login erfolgreich
+$ pipx install git+https://github.com/smlfg/heizoel24-cli
+$ heizoel24 angebote 74072
+< Heizöl-Angebote für 74072 (Deutschland)
+< Menge: 3000 Liter, Sorte: Standard, Abladestellen: 1
+< 1. Muster Energie GmbH – 152,90 €/100 L, gesamt 4.587,00 €, Bewertung 99 % (160), Lieferung 60 Tage
+< 2. Beispiel Ölhandel GmbH – 152,92 €/100 L, gesamt 4.587,60 €, Bewertung 99 % (6065), Lieferung 60 Tage
+< 6 Angebote, sortiert nach Preis
 ! exit 0
 ```
 
-### Kurse nach Namen suchen
+### Angebote nach Stadt und Filtern suchen
 
-Der Suchbegriff ist positional. Die Ausgabe zeigt Namen und Kursnummer, damit ein Mensch ohne Nachschlagen weiterarbeiten kann.
+Der Ort kann auch als Name positional angegeben werden (Umlaute und `ae/oe/ue/ss` sind egal). Filter werden vor der Sortierung und vor `--limit` angewendet; hier nur Angebote auf Rechnung mit mindestens 95 % Bewertung.
 
 ```ux-session
-$ kurstool search volleyball
-< 1) Volleyball Anfänger (Kurs 32304)
-< 2) Volleyball Fortgeschritten (Kurs 32305)
+$ heizoel24 angebote Heilbronn --menge 3000 --sorte standard --zahlung rechnung --min-bewertung 95
+< Heizöl-Angebote für 74072 (Deutschland)
+< Menge: 3000 Liter, Sorte: Standard, Abladestellen: 1
+< 1. Muster Energie GmbH – 152,90 €/100 L, gesamt 4.587,00 €, Bewertung 99 % (160), Lieferung 60 Tage
+< 4. Sonnenhang Energie GmbH – 159,22 €/100 L, gesamt 4.776,60 €, Bewertung 96 % (1586), Lieferung 30 Tage
+< 4 Angebote, sortiert nach Preis
 ! exit 0
 ```
 
-### Kurs verbindlich buchen
+### Händlerprofil anzeigen
 
-Die schreibende Aktion zeigt zuerst Kurs, Ort und Preis. Danach fragt sie mit Default Nein. Erst nach `j` werden alle Formularschritte bis zur endgültigen Bestätigung gesendet. Bei `N` endet der Befehl ohne Request an einen Schritt ohne `before_confirm`.
+Ein Händlerprofil wird über die Händlernummer oder den Namen (mit `--plz`) aufgerufen. Die Ausgabe zeigt Adresse, Aktiv seit, Bewertung, RAL/TopTen, Sorten, Zahlungsarten und den Profil-Link.
 
 ```ux-session
-$ kurstool book "Volleyball Anfänger"
-< Kurs: Volleyball Anfänger (32304)
-< Ort: Sporthalle Nord
-< Preis: 25,00 EUR
-< Buchung verbindlich? [j/N]
-> j
-< Buchung bestätigt
-< Bestätigungsnummer: KB-2026-0042
+$ heizoel24 haendler 1209
+< Händler: Muster Energie GmbH
+< Adresse: Beispielstraße 6, 74072 Beispielstadt
+< Aktiv seit: Februar 2019 (mehr als 7 Jahre)
+< Bewertung: 99 % (160 Bewertungen)
+< RAL-Gütezeichen: nein, TopTen: nein
+< Sorten: Standard, Super
+< Zahlungsarten: bar bei Lieferung, EC-Karte bei Lieferung, auf Rechnung, PayPal, monatlich, Vorkasse
+< Profil: /heizoelhaendler/beispiel/74072/1209/1558-muster-energie
+! exit 0
+```
+
+### Preisentwicklung und Trend abrufen
+
+Der Preisverlauf der letzten 30 Tage zeigt Zusammenfassung (Aktuell, Min, Max, Durchschnitt, Veränderung) und die neuesten Tageswerte mit Nachfrageindex.
+
+```ux-session
+$ heizoel24 verlauf --tage 30 --limit 5
+< Preisverlauf Deutschland (30 Tage: 2026-11-23 bis 2026-12-22)
+< Aktuell: 155,79 €/100 L
+< Minimum: 151,79 €/100 L
+< Maximum: 162,04 €/100 L
+< Durchschnitt: 156,17 €/100 L
+< Veränderung: +1,53 €/100 L (+0,99 %)
+< 2026-12-22: 155,79 €/100 L, Nachfrage 3,84
+< 2026-12-21: 155,57 €/100 L, Nachfrage 23,00
+< 2026-12-20: 155,90 €/100 L, Nachfrage 11,51
+< 2026-12-19: 156,16 €/100 L, Nachfrage 11,04
+< 2026-12-18: 156,63 €/100 L, Nachfrage 15,80
+! exit 0
+```
+
+### Sorten und Optionen anzeigen
+
+`sorten` liest die verfügbaren Heizölsorten, Zahlungsarten und Lieferfristen live aus der Konfigurations-API. Mit `--land at` oder `--land ch` erscheinen die Optionen für Österreich bzw. die Schweiz.
+
+```ux-session
+$ heizoel24 sorten
+< Heizölsorten für Deutschland:
+< - Standard
+< - Super
+< - Ecotherm
+< - OMV Vitatherm
+< - Bio 10
+< Zahlungsarten: alle, bar bei Lieferung, EC-Karte bei Lieferung, auf Rechnung, PayPal, monatlich, SEPA-Lastschrift, Vorkasse
+< Lieferfristen: maximal, kurz (3 - 10 Werktage), Express 48 Std. (Mo-Fr), Express 24 Std. (Mo-Fr), Wunschtermin
 ! exit 0
 ```
 
 ## Lesende Routen
 
-Hier stehen alle Routen, die die Sitzungen gegen den Fake-Server brauchen. `path` wird ohne Querystring exakt verglichen; `query_contains` ist optional. Der Login ist ein POST, löst aber keine Buchung aus und gehört deshalb zu den lesenden Routen. Die Antwortdateien liegen relativ zum Repo.
+Alle Routen, die die Sitzungen gegen den Fake-Server brauchen. Die Antworten sind aus echten Live-Antworten gekürzt und anonymisiert (Händlernamen, Adressen und Bewertungstexte durch Beispielwerte ersetzt; Preise und Datumsreihen aus dem Live-Mitschnitt).
 
 ```ux-routes
-[{"method":"POST","path":"/login","response":"tests/fixtures/ux/login_erfolg.html","status":200,"content_type":"text/html; charset=utf-8"},
- {"method":"GET","path":"/kurse","query_contains":"volleyball","response":"tests/fixtures/ux/kurse.html","status":200,"content_type":"text/html; charset=utf-8"},
- {"method":"GET","path":"/kurse/32304","response":"tests/fixtures/ux/kurs_32304.html","status":200,"content_type":"text/html; charset=utf-8"}]
+[{"method":"POST","path":"/api/location/check-zipcode","response":"tests/fixtures/ux/check_zipcode_74072.json","status":200,"content_type":"application/json"},
+ {"method":"POST","path":"/api/kalkulation/berechnen","response":"tests/fixtures/ux/berechnen_74072.json","status":200,"content_type":"application/json"},
+ {"method":"GET","path":"/api/haendler/profil/basic/1209","response":"tests/fixtures/ux/haendler_1209.json","status":200,"content_type":"application/json"},
+ {"method":"GET","path":"/api/site/1/prices/history","response":"tests/fixtures/ux/history_de.json","status":200,"content_type":"application/json"},
+ {"method":"GET","path":"/api/kalkulation/init/1/1","response":"tests/fixtures/ux/init_de.json","status":200,"content_type":"application/json"}]
 ```
-
-## Formularschritte der schreibenden Aktion
-
-Die Liste enthält ALLE Requests in Reihenfolge, bis die Buchung endgültig bestätigt ist. `sends` nennt Feldnamen, die im Body vorkommen müssen; ein `*` am Ende erlaubt Präfix-Treffer. `before_confirm: true` ist nur für Schritte erlaubt, die vor der `[j/N]`-Frage laufen und nichts verbindlich auslösen, zum Beispiel das Öffnen des Formulars. `live: erkundet` heißt lesend auf der echten Seite gesehen, `live: synthetisch` heißt nachgebaut und als solches markiert.
-
-```ux-formsteps
-[{"id":"formular_oeffnen","method":"POST","path":"/buchen/32304","sends":["kurs_id"],"response":"tests/fixtures/ux/buchen_formular.html","before_confirm":true,"live":"erkundet"},
- {"id":"teilnehmerdaten","method":"POST","path":"/buchen/32304","sends":["vorname","nachname","email","statusgruppe"],"response":"tests/fixtures/ux/buchen_uebersicht.html","live":"synthetisch"},
- {"id":"verbindlich","method":"POST","path":"/buchen/32304","sends":["bestaetigungstoken"],"response":"tests/fixtures/ux/buchen_bestaetigt.html","final":true,"live":"synthetisch"}]
-```
-
-Der letzte Schritt trägt `"final": true`. Fehlt ein Schritt oder endet die Aktion nach dem ersten Request, meldet `ux_check.py` UX08 und `ux_session.py` bricht den Lauf ab. Beide Gates müssen grün sein, bevor der Build als fertig gilt.
