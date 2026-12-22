@@ -1,0 +1,525 @@
+"""Befehlszeile für heizoel24: Live-Heizölpreise und Händlerangebote im Terminal."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import sys
+from typing import Any
+
+from . import __version__
+from .client import ApiClient
+from .data import (
+    COUNTRIES,
+    DELIVERIES,
+    PAYMENTS,
+    SORTS,
+    TRUCKS,
+    TUBES,
+    country_name,
+    parse_land,
+    product_id,
+    product_name,
+    resolve_location,
+    resolve_product,
+)
+from .errors import NotFoundError, SourceError, ToolError, UsageError
+from .formatting import format_number_de, format_rating_count
+
+_NEXT_STEP_HELP = "Mit `heizoel24 --help` die erlaubten Befehle und Optionen anzeigen"
+_INT_RE = re.compile(r"^[+-]?\d+$")
+
+
+class _ArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:  # noqa: D401 - argparse-Schnittstelle
+        raise UsageError(message, _NEXT_STEP_HELP)
+
+
+def _stdout_is_tty() -> bool:
+    try:
+        return bool(sys.stdout.isatty())
+    except Exception:  # noqa: BLE001 - geschlossene/ersetzte Streams
+        return False
+
+
+def _parse_int(
+    raw: object,
+    option: str,
+    *,
+    minimum: int | None = None,
+    maximum: int | None = None,
+) -> int:
+    text = str(raw).strip()
+    if not _INT_RE.fullmatch(text):
+        raise UsageError(
+            f"{option} muss eine ganze Zahl sein: {raw!r}",
+            f"Bitte {option} als ganze Zahl angeben{_range_hint(minimum, maximum)}",
+        )
+    value = int(text)
+    if minimum is not None and value < minimum:
+        raise UsageError(
+            f"{option} muss mindestens {minimum} sein: {raw!r}",
+            f"Bitte {option} im Bereich{_range_hint(minimum, maximum)} angeben",
+        )
+    if maximum is not None and value > maximum:
+        raise UsageError(
+            f"{option} darf höchstens {maximum} sein: {raw!r}",
+            f"Bitte {option} im Bereich{_range_hint(minimum, maximum)} angeben",
+        )
+    return value
+
+
+def _range_hint(minimum: int | None, maximum: int | None) -> str:
+    if minimum is not None and maximum is not None:
+        return f" {minimum}–{maximum}"
+    if minimum is not None:
+        return f" ab {minimum}"
+    if maximum is not None:
+        return f" bis {maximum}"
+    return ""
+
+
+def _parse_float(
+    raw: object,
+    option: str,
+    *,
+    minimum: float | None = None,
+    exclusive_minimum: bool = False,
+) -> float:
+    text = str(raw).strip().replace(",", ".")
+    try:
+        value = float(text)
+    except ValueError as exc:
+        raise UsageError(
+            f"{option} muss eine Zahl sein: {raw!r}",
+            f"Bitte {option} als Zahl angeben, z. B. 150 oder 150,50",
+        ) from exc
+    if not math.isfinite(value):
+        raise UsageError(
+            f"{option} muss eine endliche Zahl sein: {raw!r}",
+            f"Bitte {option} als endliche Zahl angeben, z. B. 150",
+        )
+    if minimum is not None:
+        if exclusive_minimum and value <= minimum:
+            raise UsageError(
+                f"{option} muss größer als {minimum:g} sein: {raw!r}",
+                f"Bitte {option} als positive Zahl angeben, z. B. 160",
+            )
+        if not exclusive_minimum and value < minimum:
+            raise UsageError(
+                f"{option} muss mindestens {minimum:g} sein: {raw!r}",
+                f"Bitte {option} als Zahl ab {minimum:g} angeben",
+            )
+    return value
+
+
+def _parse_choice(raw: object, allowed: dict[str, Any] | tuple[str, ...], option: str) -> str:
+    keys = list(allowed.keys()) if isinstance(allowed, dict) else list(allowed)
+    value = str(raw).strip().lower()
+    if value not in keys:
+        joined = ", ".join(keys)
+        raise UsageError(
+            f"Ungültiger Wert für {option}: {raw!r}. Erlaubt: {joined}",
+            f"Bitte {option} mit einem erlaubten Wert angeben: {joined}",
+        )
+    return value
+
+
+def _currency(land: str) -> str:
+    return "CHF" if land == "ch" else "€"
+
+
+def _per100(land: str) -> str:
+    return f"{_currency(land)}/100 L"
+
+
+def _maybe_number(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        number = float(value)
+        if math.isfinite(number):
+            return number
+        return None
+    if isinstance(value, str):
+        try:
+            number = float(value.strip())
+        except ValueError:
+            return None
+        if math.isfinite(number):
+            return number
+    return None
+
+
+def _rating_text(value: Any) -> str:
+    number = _maybe_number(value)
+    if number is None:
+        return "–"
+    if number.is_integer():
+        return str(int(number))
+    return format_number_de(number, 1)
+
+
+def _days_text(value: Any) -> str:
+    number = _maybe_number(value)
+    if number is None:
+        return "–"
+    if number.is_integer():
+        return str(int(number))
+    return format_number_de(number, 1)
+
+
+def _offer_config(args: argparse.Namespace, land: str) -> dict[str, Any]:
+    menge = _parse_int(args.menge, "--menge", minimum=500, maximum=32000)
+    sorte = resolve_product(land, args.sorte)
+    abladestellen = _parse_int(args.abladestellen, "--abladestellen", minimum=1, maximum=10)
+    zahlung = _parse_choice(args.zahlung, PAYMENTS, "--zahlung")
+    lieferung = _parse_choice(args.lieferung, DELIVERIES, "--lieferung")
+    schlauch = _parse_int(args.schlauch, "--schlauch")
+    if schlauch not in TUBES:
+        allowed = ", ".join(str(value) for value in TUBES)
+        raise UsageError(
+            f"Ungültiger Wert für --schlauch: {args.schlauch!r}. Erlaubt: {allowed}",
+            f"Bitte --schlauch mit einem erlaubten Wert angeben: {allowed}",
+        )
+    tankwagen = _parse_choice(args.tankwagen, TRUCKS, "--tankwagen")
+    min_bewertung = None
+    if args.min_bewertung is not None:
+        min_bewertung = _parse_int(args.min_bewertung, "--min-bewertung", minimum=0, maximum=100)
+    max_preis = None
+    if args.max_preis is not None:
+        max_preis = _parse_float(args.max_preis, "--max-preis", minimum=0, exclusive_minimum=True)
+    sortierung = _parse_choice(args.sort, SORTS, "--sort")
+    limit = None
+    if args.limit is not None:
+        limit = _parse_int(args.limit, "--limit", minimum=1)
+    return {
+        "menge": menge,
+        "sorte": sorte,
+        "abladestellen": abladestellen,
+        "zahlung": zahlung,
+        "lieferung": lieferung,
+        "schlauch": schlauch,
+        "tankwagen": tankwagen,
+        "klimaneutral": bool(args.klimaneutral),
+        "min_bewertung": min_bewertung,
+        "max_preis": max_preis,
+        "ral": bool(args.ral),
+        "sort": sortierung,
+        "limit": limit,
+    }
+
+
+def _offer_payload(land: str, plz: str, config: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "CountryId": COUNTRIES[land]["id"],
+        "ProductGroupId": 1,
+        "ZipCode": plz,
+        "Amount": config["menge"],
+        "Stations": config["abladestellen"],
+        "Product": {
+            "Id": product_id(land, config["sorte"]),
+            "ClimateNeutral": bool(config["klimaneutral"]),
+        },
+        "Parameters": [
+            {"Id": PAYMENTS[config["zahlung"]]["id"]},
+            {"Id": 24},
+            {"Id": DELIVERIES[config["lieferung"]]["id"]},
+            {"Id": TRUCKS[config["tankwagen"]]["id"]},
+            {"Id": TUBES[config["schlauch"]]["id"]},
+        ],
+    }
+
+
+def _dedupe_offers(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    seen: set[Any] = set()
+    result: list[dict[str, Any]] = []
+    for item in items:
+        key = item.get("Id")
+        if key is not None:
+            if key in seen:
+                continue
+            seen.add(key)
+        result.append(item)
+    return result
+
+
+def _offer_matches(item: dict[str, Any], config: dict[str, Any]) -> bool:
+    if config["min_bewertung"] is not None:
+        rating = _maybe_number(item.get("Rating"))
+        if rating is None or rating < config["min_bewertung"]:
+            return False
+    if config["max_preis"] is not None:
+        price = _maybe_number(item.get("UnitPrice"))
+        if price is None or price > config["max_preis"]:
+            return False
+    if config["ral"] and not bool(item.get("IsRAL")):
+        return False
+    if config["zahlung"] == "rechnung" and not bool(item.get("HasInvoicePayment")):
+        return False
+    if config["zahlung"] == "paypal" and not bool(item.get("HasPayPalPayment")):
+        return False
+    return True
+
+
+def _sort_offers(items: list[dict[str, Any]], sortierung: str) -> list[dict[str, Any]]:
+    inf = float("inf")
+
+    def price(item: dict[str, Any]) -> float:
+        value = _maybe_number(item.get("UnitPrice"))
+        return inf if value is None else value
+
+    if sortierung == "preis":
+        return sorted(items, key=price)
+    if sortierung == "bewertung":
+        def key_rating(item: dict[str, Any]) -> tuple[float, float]:
+            rating = _maybe_number(item.get("Rating"))
+            rating_value = float("-inf") if rating is None else rating
+            return (-rating_value, price(item))
+        return sorted(items, key=key_rating)
+    def key_delivery(item: dict[str, Any]) -> tuple[float, float]:
+        days = _maybe_number(item.get("DeliveryPeriodDays"))
+        return (inf if days is None else days, price(item))
+    return sorted(items, key=key_delivery)
+
+
+def _offer_record(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": item.get("Id"),
+        "haendler": item.get("Name"),
+        "preis_pro_100l": item.get("UnitPrice"),
+        "netto_pro_100l": item.get("NetUnitPrice"),
+        "gesamtpreis": item.get("TotalPrice"),
+        "bewertung": item.get("Rating"),
+        "bewertungen": item.get("RatingCount"),
+        "lieferzeit_tage": item.get("DeliveryPeriodDays"),
+        "ral": bool(item.get("IsRAL")),
+        "topten": bool(item.get("IsTopTen")),
+        "klimaneutral": bool(item.get("IsClimateNeutral")),
+        "zahlung_rechnung": bool(item.get("HasInvoicePayment")),
+        "zahlung_paypal": bool(item.get("HasPayPalPayment")),
+        "profil_link": item.get("ProfileLink"),
+    }
+
+
+def _offers_json(
+    plz: str,
+    land: str,
+    config: dict[str, Any],
+    shown: list[dict[str, Any]],
+    total: int,
+) -> dict[str, Any]:
+    return {
+        "plz": plz,
+        "land": land,
+        "ort": country_name(land),
+        "menge": config["menge"],
+        "sorte": config["sorte"],
+        "abladestellen": config["abladestellen"],
+        "angebote": [_offer_record(item) for item in shown],
+        "anzahl": len(shown),
+        "gesamt": total,
+        "sortierung": config["sort"],
+        "filter": {
+            "min_bewertung": config["min_bewertung"],
+            "max_preis": config["max_preis"],
+            "ral": config["ral"],
+        },
+    }
+
+
+def _offers_text(
+    plz: str,
+    land: str,
+    config: dict[str, Any],
+    shown: list[dict[str, Any]],
+    total: int,
+) -> list[str]:
+    currency = _currency(land)
+    per100 = _per100(land)
+    lines = [
+        f"Heizöl-Angebote für {plz} ({country_name(land)})",
+        f"Menge: {config['menge']} Liter, Sorte: {product_name(land, config['sorte'])}, "
+        f"Abladestellen: {config['abladestellen']}",
+    ]
+    for index, item in enumerate(shown, start=1):
+        name = item.get("Name") or "–"
+        price = format_number_de(item.get("UnitPrice"))
+        total_price = format_number_de(item.get("TotalPrice"))
+        rating = _rating_text(item.get("Rating"))
+        count = format_rating_count(item.get("RatingCount"))
+        days = _days_text(item.get("DeliveryPeriodDays"))
+        lines.append(
+            f"{index}. {name} – {price} {per100}, gesamt {total_price} {currency}, "
+            f"Bewertung {rating} % ({count}), Lieferung {days} Tage"
+        )
+    label = {"preis": "Preis", "bewertung": "Bewertung", "lieferzeit": "Lieferzeit"}[config["sort"]]
+    if len(shown) == 1:
+        count_text = "1 Angebot"
+    else:
+        count_text = f"{len(shown)} Angebote"
+    if len(shown) < total:
+        count_text += f" (von {total})"
+    lines.append(f"{count_text}, sortiert nach {label}")
+    return lines
+
+
+def _cmd_angebote(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
+    plz, land = resolve_location(args.ort, args.land)
+    config = _offer_config(args, land)
+    client = ApiClient()
+    if not client.check_zipcode(plz, COUNTRIES[land]["id"]):
+        raise NotFoundError(
+            f"PLZ {plz} in {country_name(land)} nicht gefunden.",
+            "Bitte eine andere PLZ oder einen bekannten Ort angeben, z. B. heizoel24 angebote 74072",
+        )
+    items = client.get_offers(_offer_payload(land, plz, config))
+    items = _dedupe_offers(items)
+    filtered = [item for item in items if _offer_matches(item, config)]
+    ordered = _sort_offers(filtered, config["sort"])
+    total = len(ordered)
+    shown = ordered if config["limit"] is None else ordered[: config["limit"]]
+    return _offers_json(plz, land, config, shown, total), _offers_text(plz, land, config, shown, total)
+
+
+def _add_json_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="JSON-Ausgabe erzwingen (auch im Terminal)",
+    )
+
+
+def _dispatch(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
+    if args.befehl == "angebote":
+        return _cmd_angebote(args)
+    raise UsageError("Unbekannter Befehl", _NEXT_STEP_HELP)
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = _ArgumentParser(
+        prog="heizoel24",
+        description="Live-Heizölpreise und Händlerangebote von HeizOel24 im Terminal "
+        "(read-only, ohne Login und ohne Bestellungen).",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        default=False,
+        help="JSON-Ausgabe erzwingen (auch im Terminal)",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
+        help="Version anzeigen und beenden",
+    )
+    subparsers = parser.add_subparsers(dest="befehl", metavar="{angebote}", required=True)
+
+    angebote = subparsers.add_parser(
+        "angebote",
+        help="Händlerangebote für PLZ oder Ort abrufen",
+        description="Regionale Händlerangebote für PLZ oder bekannten Ortsnamen abrufen.",
+    )
+    angebote.add_argument("ort", metavar="ort_oder_plz", help="PLZ (DE 5-stellig, AT/CH 4-stellig) oder Ort")
+    angebote.add_argument("--menge", "--liter", dest="menge", default=3000, metavar="N",
+                          help="Liefermenge in Litern (500–32000, Default 3000)")
+    angebote.add_argument("--sorte", default=None, metavar="NAME",
+                          help="Heizölsorte (z. B. standard, super, ecotherm, vitatherm, bio10)")
+    angebote.add_argument("--abladestellen", default=1, metavar="N",
+                          help="Anzahl Abladestellen (1–10, Default 1)")
+    angebote.add_argument("--zahlung", default="bar", metavar="NAME",
+                          help="Zahlungsart (bar, ec, rechnung, paypal, sepa, vorkasse, monatlich)")
+    angebote.add_argument("--lieferung", default="maximal", metavar="NAME",
+                          help="Lieferfrist (maximal, kurz, express48, express24)")
+    angebote.add_argument("--schlauch", default=40, metavar="N",
+                          help="Schlauchlänge in Metern (40, 60, 80)")
+    angebote.add_argument("--tankwagen", default="haenger", metavar="NAME",
+                          help="Tankwagen (haenger, ohne-haenger, klein)")
+    angebote.add_argument("--klimaneutral", action="store_true", default=False,
+                          help="Klimaneutrale Lieferung verlangen")
+    angebote.add_argument("--land", default=None, metavar="NAME",
+                          help="Land (de, at, ch; Default de, bei Städtenamen abgeleitet)")
+    angebote.add_argument("--min-bewertung", default=None, metavar="N",
+                          help="Nur Angebote mit Bewertung ab N Prozent")
+    angebote.add_argument("--max-preis", default=None, metavar="P",
+                          help="Nur Angebote mit Preis pro 100 L bis P")
+    angebote.add_argument("--ral", action="store_true", default=False,
+                          help="Nur Angebote mit RAL-Gütezeichen")
+    angebote.add_argument("--sort", default="preis", metavar="NAME",
+                          help="Sortierung: preis, bewertung, lieferzeit (Default preis)")
+    angebote.add_argument("--limit", default=None, metavar="N",
+                          help="Maximale Anzahl ausgegebener Angebote")
+    _add_json_option(angebote)
+    return parser
+
+
+def _report_error(error: ToolError, json_mode: bool) -> int:
+    code = int(error.exit_code)
+    if json_mode:
+        payload = {
+            "fehler": error.message,
+            "naechster_schritt": error.next_step,
+            "exit_code": code,
+        }
+        print(json.dumps(payload, ensure_ascii=False), file=sys.stderr)
+    else:
+        print(f"Fehler: {error.message}", file=sys.stderr)
+        print(f"Nächster Schritt: {error.next_step}", file=sys.stderr)
+    return code
+
+
+def _run(argv: list[str], json_requested: bool) -> int:
+    parser = _build_parser()
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        code = exc.code
+        if code is None:
+            return 0
+        if isinstance(code, int):
+            return code
+        return 1
+    except ToolError as exc:
+        return _report_error(exc, json_requested or not _stdout_is_tty())
+
+    json_mode = bool(getattr(args, "json", False)) or not _stdout_is_tty()
+    try:
+        data, lines = _dispatch(args)
+    except ToolError as exc:
+        return _report_error(exc, json_mode)
+    except KeyboardInterrupt:
+        print("Abgebrochen.", file=sys.stderr)
+        return 130
+    except BrokenPipeError:
+        return 0
+    except Exception as exc:  # noqa: BLE001 - nie Traceback im Terminal
+        error = SourceError(
+            f"Unerwarteter Fehler: {type(exc).__name__}: {exc}",
+            "Bitte Eingaben mit `heizoel24 --help` prüfen und später erneut versuchen",
+        )
+        return _report_error(error, json_mode)
+
+    try:
+        if json_mode:
+            print(json.dumps(data, ensure_ascii=False))
+        else:
+            print("\n".join(lines))
+    except BrokenPipeError:
+        return 0
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    json_requested = "--json" in arguments
+    try:
+        return _run(arguments, json_requested)
+    except KeyboardInterrupt:
+        print("Abgebrochen.", file=sys.stderr)
+        return 130
+    except BrokenPipeError:
+        return 0
