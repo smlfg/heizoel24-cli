@@ -9,6 +9,7 @@ import os
 import re
 import sys
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any
 
 from . import __version__
@@ -771,6 +772,218 @@ def _cmd_sorten(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
     return result, lines
 
 
+def _watch_state_path(args: argparse.Namespace) -> Path:
+    if args.state is not None:
+        raw = str(args.state).strip()
+        if not raw:
+            raise UsageError(
+                "--state darf nicht leer sein",
+                "Bitte --state mit einem Dateipfad angeben, z. B. --state watch.json",
+            )
+        return Path(raw).expanduser()
+    env_dir = os.environ.get("HEIZOEL24_STATE_DIR")
+    if env_dir and env_dir.strip():
+        base = Path(env_dir.strip()).expanduser()
+    else:
+        xdg = os.environ.get("XDG_CONFIG_HOME")
+        if xdg and xdg.strip():
+            base = Path(xdg.strip()).expanduser() / "heizoel24-cli"
+        else:
+            base = Path.home() / ".config" / "heizoel24-cli"
+    return base / "watch.json"
+
+
+def _load_watch_state(path: Path) -> dict[str, Any] | None:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise ToolError(
+            f"Watch-State konnte nicht gelesen werden: {exc}",
+            "Schreibrechte/Dateipfad prüfen oder mit `heizoel24 watch <ort> --reset` neu beginnen",
+            exit_code=3,
+        ) from exc
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ToolError(
+            "Watch-State enthält kein gültiges JSON",
+            "Mit `heizoel24 watch <ort> --reset` neu beginnen",
+            exit_code=3,
+        ) from exc
+    if not isinstance(data, dict):
+        raise ToolError(
+            "Watch-State hat ein unerwartetes Format",
+            "Mit `heizoel24 watch <ort> --reset` neu beginnen",
+            exit_code=3,
+        )
+    return data
+
+
+def _save_watch_state(path: Path, signature: dict[str, Any]) -> None:
+    parent = path.parent
+    try:
+        if not parent.exists():
+            parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            try:
+                os.chmod(parent, 0o700)
+            except OSError:
+                pass
+        payload = json.dumps(signature, ensure_ascii=False) + "\n"
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        os.chmod(path, 0o600)
+    except OSError as exc:
+        raise ToolError(
+            f"Watch-State konnte nicht gespeichert werden: {exc}",
+            "Schreibrechte prüfen oder --state auf einen beschreibbaren Pfad setzen",
+            exit_code=3,
+        ) from exc
+
+
+def _remove_watch_state(path: Path) -> None:
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise ToolError(
+            f"Watch-State konnte nicht gelöscht werden: {exc}",
+            "Schreibrechte/Dateipfad prüfen oder --state auf einen beschreibbaren Pfad setzen",
+            exit_code=3,
+        ) from exc
+
+
+def _watch_changes(
+    previous: dict[str, Any] | None, signature: dict[str, Any]
+) -> list[str]:
+    if previous is None:
+        return []
+    changes: list[str] = []
+    for key in (
+        "best_preis_100l",
+        "best_haendler_id",
+        "anzahl",
+        "plz",
+        "land",
+        "menge",
+        "sorte",
+    ):
+        if previous.get(key) != signature.get(key):
+            changes.append(f"{key}: {previous.get(key)} -> {signature.get(key)}")
+    return changes
+
+
+def _cmd_watch(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
+    plz, land = resolve_location(args.ort, args.land)
+    menge = _parse_int(args.menge, "--menge", minimum=500, maximum=32000)
+    sorte = resolve_product(land, args.sorte)
+    zielpreis = None
+    if args.zielpreis is not None:
+        zielpreis = _parse_float(args.zielpreis, "--zielpreis", minimum=0.0)
+    state_path = _watch_state_path(args)
+    if args.reset:
+        _remove_watch_state(state_path)
+    previous = _load_watch_state(state_path)
+
+    config = _default_offer_config(land)
+    config["menge"] = menge
+    config["sorte"] = sorte
+    client = ApiClient()
+    if not client.check_zipcode(plz, COUNTRIES[land]["id"]):
+        raise NotFoundError(
+            f"PLZ {plz} in {country_name(land)} nicht gefunden.",
+            "Bitte eine andere PLZ oder einen bekannten Ort angeben, z. B. heizoel24 watch 74072",
+        )
+    items = _dedupe_offers(client.get_offers(_offer_payload(land, plz, config)))
+    ordered = _sort_offers(items, "preis")
+    best = ordered[0] if ordered else None
+    best_price = best.get("UnitPrice") if best is not None else None
+    if _maybe_number(best_price) is None:
+        best_price = None
+    best_id = best.get("Id") if best is not None else None
+    best_name = best.get("Name") if best is not None else None
+    signature: dict[str, Any] = {
+        "plz": plz,
+        "land": land,
+        "menge": menge,
+        "sorte": sorte,
+        "best_preis_100l": best_price,
+        "best_haendler_id": best_id,
+        "anzahl": len(ordered),
+    }
+    changes = _watch_changes(previous, signature)
+    _save_watch_state(state_path, signature)
+    goal_reached = bool(
+        best_price is not None
+        and zielpreis is not None
+        and _maybe_number(best_price) is not None
+        and float(best_price) <= zielpreis
+    )
+    top = [
+        {
+            "id": item.get("Id"),
+            "haendler": item.get("Name"),
+            "preis_pro_100l": item.get("UnitPrice"),
+        }
+        for item in ordered[:3]
+    ]
+    data = {
+        "plz": plz,
+        "land": land,
+        "menge": menge,
+        "sorte": sorte,
+        "anzahl": len(ordered),
+        "best_preis_100l": best_price,
+        "best_haendler_id": best_id,
+        "best_haendler": best_name,
+        "zielpreis": zielpreis,
+        "ziel_erreicht": goal_reached,
+        "aenderung": bool(changes),
+        "veraenderungen": changes,
+        "top": top,
+    }
+    per100 = _per100(land)
+    lines = [
+        f"Beobachtung {plz} ({country_name(land)})",
+        f"Menge: {menge} Liter, Sorte: {product_name(land, sorte)}",
+        f"Anzahl Angebote: {len(ordered)}",
+    ]
+    if best is not None:
+        lines.append(
+            f"Bestpreis: {format_number_de(best_price)} {per100} bei {best_name or '–'}"
+        )
+        if top:
+            lines.append("Top-Angebote:")
+            for index, item in enumerate(top, start=1):
+                lines.append(
+                    f"{index}. {item.get('haendler') or '–'} – "
+                    f"{format_number_de(item.get('preis_pro_100l'))} {per100}"
+                )
+    else:
+        lines.append(f"Keine Angebote für {plz} ({country_name(land)}).")
+    if zielpreis is not None:
+        if goal_reached:
+            lines.append(
+                f"Zielpreis erreicht: {format_number_de(best_price)} {per100} "
+                f"<= {format_number_de(zielpreis)} {per100}"
+            )
+        else:
+            lines.append(
+                f"Zielpreis: {format_number_de(zielpreis)} {per100} (nicht erreicht)"
+            )
+    if changes:
+        lines.append("Änderung seit der letzten Beobachtung:")
+        lines.extend(f"- {change}" for change in changes)
+    elif previous is not None:
+        lines.append("Keine Preisänderung seit der letzten Beobachtung.")
+    else:
+        lines.append("Beobachtung gespeichert.")
+    return data, lines
+
+
 def _add_json_option(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--json",
@@ -789,6 +1002,8 @@ def _dispatch(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
         return _cmd_verlauf(args)
     if args.befehl == "sorten":
         return _cmd_sorten(args)
+    if args.befehl == "watch":
+        return _cmd_watch(args)
     raise UsageError("Unbekannter Befehl", _NEXT_STEP_HELP)
 
 
@@ -889,6 +1104,27 @@ def _build_parser() -> argparse.ArgumentParser:
     sorten.add_argument("--land", default="de", metavar="NAME",
                         help="Land (de, at, ch; Default de)")
     _add_json_option(sorten)
+
+    watch = subparsers.add_parser(
+        "watch",
+        help="Bestpreis beobachten und bei Änderung oder Zielpreis melden",
+        description="Bestpreis und Top-Angebote beobachten und Zustand lokal speichern.",
+    )
+    watch.add_argument("ort", metavar="ort_oder_plz",
+                       help="PLZ (DE 5-stellig, AT/CH 4-stellig) oder Ort")
+    watch.add_argument("--zielpreis", default=None, metavar="P",
+                       help="Alarm, wenn Bestpreis <= P (pro 100 L)")
+    watch.add_argument("--menge", default=3000, metavar="N",
+                       help="Liefermenge in Litern (500–32000, Default 3000)")
+    watch.add_argument("--sorte", default=None, metavar="NAME",
+                       help="Heizölsorte (z. B. standard, super, ecotherm, vitatherm, bio10)")
+    watch.add_argument("--land", default=None, metavar="NAME",
+                       help="Land (de, at, ch; Default de, bei Städtenamen abgeleitet)")
+    watch.add_argument("--state", default=None, metavar="PFAD",
+                       help="Pfad der Watch-State-Datei (Default watch.json im State-Verzeichnis)")
+    watch.add_argument("--reset", action="store_true", default=False,
+                       help="Bestehende Beobachtung vor der Abfrage löschen")
+    _add_json_option(watch)
     return parser
 
 
