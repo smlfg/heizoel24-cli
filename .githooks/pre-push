@@ -1,0 +1,12 @@
+#!/bin/sh
+# Fail-closed pre-push gate. Unset git hook env so the verifier talks to this repo.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+cd "$ROOT" || exit 1
+python3 scripts/verify_gate.py --require-clean-git
+status=$?
+if [ "$status" -ne 0 ]; then
+  echo "pre-push: verify_gate.py exit $status; push blocked" >&2
+  exit "$status"
+fi
+exit 0
