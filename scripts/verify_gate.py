@@ -182,8 +182,13 @@ def _isolated_env(repo: Path, extra: dict[str, str] | None = None) -> dict[str, 
     env["PYTHONPATH"] = src
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["PYTHONUNBUFFERED"] = "1"
+    # Inherited pytest selectors must not shrink the verification suite.
+    env.pop("PYTEST_ADDOPTS", None)
+    env.pop("PYTEST_CURRENT_TEST", None)
     if extra:
         env.update(extra)
+        env.pop("PYTEST_ADDOPTS", None)
+        env.pop("PYTEST_CURRENT_TEST", None)
     return env
 
 

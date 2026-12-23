@@ -49,8 +49,19 @@ def _copy_repo(dest: Path) -> Path:
     shutil.copytree(
         REPO,
         dest,
-        ignore=shutil.ignore_patterns("scratch", ".venv", "__pycache__", "*.egg-info", ".pytest_cache"),
+        ignore=shutil.ignore_patterns(
+            ".git",
+            "scratch",
+            ".venv",
+            "__pycache__",
+            "*.egg-info",
+            ".pytest_cache",
+        ),
     )
+    _git(dest, "init")
+    _ensure_commit_identity(dest)
+    _git(dest, "add", "-A")
+    _git(dest, "commit", "-m", "independent test snapshot")
     return dest
 
 
@@ -152,6 +163,15 @@ def test_require_live_offline_is_unknown_not_pass():
     assert data["overall_verdict"] != "PASS"
     assert data["unverified_layers"]["live_heizoel24_api"]["verdict"] == "UNKNOWN"
     assert "live_heizoel24_api" in data["evaluated_layers"]
+
+
+def test_pytest_addopts_cannot_shrink_suite():
+    completed = _run_gate(REPO, env={"PYTEST_ADDOPTS": "-k test_zahlenformatierung"})
+    data = _payload(completed)
+    assert completed.returncode == 0, completed.stderr + completed.stdout
+    assert data["overall_verdict"] == "PASS"
+    assert data["checks"]["pytest_suite"]["passed"] >= 117
+    assert data["checks"]["pytest_suite"]["failed"] == 0
 
 
 def test_foreign_pythonpath_target_fails(tmp_path):
