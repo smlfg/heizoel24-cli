@@ -133,7 +133,8 @@ def test_injected_pii_fails(tmp_path):
     clone = _copy_repo(tmp_path / "pii")
     _ensure_commit_identity(clone)
     leak = clone / "docs" / "pii_inject.md"
-    leak.write_text("Kontakt: injected.person@nicht-erlaubt.examplecorp.de\n", encoding="utf-8")
+    injected = "injected.person" + "@" + "nicht-erlaubt.examplecorp.de"
+    leak.write_text("Kontakt: " + injected + "\n", encoding="utf-8")
     _git(clone, "add", "docs/pii_inject.md")
     _git(clone, "commit", "-m", "inject synthetic pii")
     completed = _run_gate(clone, "--require-clean-git")
